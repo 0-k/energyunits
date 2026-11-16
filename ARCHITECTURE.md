@@ -186,6 +186,9 @@ the left unit, to the left heating value basis (if it has a substance; a mass or
 volume is then converted to energy at that basis, so `MMBTU (HHV) + m3` adds HHV
 energy) and, for monetary units, to the left reference year. Then the values are
 combined; an operand that already matches is used as is. Mixing substances drops the substance and warns.
+If the conversion needs a substance and only the left operand has one, the right
+operand is taken as an amount of the same fuel (`t coal + MWh`), so the result does
+not depend on the order of the operands.
 `==` uses a relative tolerance of 1e-9 so that conversions that differ only by
 floating point round-off compare equal; incompatible quantities are unequal.
 `sum()` works because `0 + quantity` is supported.

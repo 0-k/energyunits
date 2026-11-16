@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.3.0] - 2026-11-04
+## [0.3.0] - 2026-11-16
 
 First release published on PyPI. This release reworks the unit handling at the
 core of the library. Several calculations of earlier versions returned **wrong
@@ -69,7 +69,9 @@ listed under "Fixed" should be re-checked.
   operand's heating value basis and (for costs) reference year before combining; a
   fuel mass or volume is converted to energy at the left basis. Quantities without
   a substance, or of a substance without heating values (`wind`, `solar`), fit
-  either basis and are combined as they are.
+  either basis and are combined as they are. If only one operand has a substance,
+  it is used to convert the other one, whichever side it is on (`t coal + MWh`
+  works like `MWh + t coal`, and `==` gives the same answer in both orders).
 - **`==`** returns `False` only for incompatible units; an unknown substance or
   missing exchange rate or inflation data raises, as for `<` and `>`.
 - **Products and quotients** align what cancels: fuel energy of one substance on
@@ -130,6 +132,11 @@ listed under "Fixed" should be re-checked.
   `.copy()`, `.is_compatible()`, `float()` for dimensionless quantities, format
   specifications (`f"{q:.1f}"`), pickling; pandas Series as operands;
   `np.sum`, `np.mean`, `np.min` and `np.max` return a `Quantity`.
+- `np.asarray(quantity)`, `pd.Series(quantity)`, DataFrame column assignment and
+  plotting libraries get the values instead of an object array of quantities. The
+  unit is lost in that step, so an `EnergyUnitsWarning` is emitted unless the
+  quantity is dimensionless; `quantity.value` and `quantity.to(unit).value` do not
+  warn. Lists of quantities are rejected as values of a new `Quantity`.
 - `pandas_tools`: `get_units`, `to_quantity`, `from_quantity`; substance, basis and
   reference year metadata; conversions go through `Quantity.to`.
 - `load_units`, `load_substances`, `load_inflation` and `load_exchange_rates` accept a
@@ -302,7 +309,7 @@ listed under "Fixed" should be re-checked.
 - Inline code documentation with docstrings
 - Example scripts in `/examples` directory
 
-## [0.0.1] - 2024 (Initial Development)
+## 0.0.1 - 2024 (Initial Development)
 
 ### Added
 - Initial project structure
@@ -310,6 +317,5 @@ listed under "Fixed" should be re-checked.
 - Core conversion functionality
 
 [0.3.0]: https://github.com/0-k/energyunits/releases/tag/v0.3.0
-[0.2.0]: https://github.com/0-k/energyunits/releases/tag/v0.2.0
-[0.1.0]: https://github.com/0-k/energyunits/releases/tag/v0.1.0
-[0.0.1]: https://github.com/0-k/energyunits/releases/tag/v0.0.1
+[0.2.0]: https://github.com/0-k/energyunits/tree/6d902589fb880307b000cad77621947f49e32c4b
+[0.1.0]: https://github.com/0-k/energyunits/tree/aa1a74e4821739b4e4ba15f274b7ba5bfaf1a4ae

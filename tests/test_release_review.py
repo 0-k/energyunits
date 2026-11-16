@@ -3,7 +3,6 @@
 import warnings
 
 import numpy as np
-import pandas as pd
 import pytest
 
 import energyunits
@@ -194,19 +193,26 @@ class TestNumpyReductions:
 
 class TestPandasValues:
     @pytest.mark.parametrize(
-        "values",
-        [pd.to_timedelta(["1h", "2h"]), pd.to_datetime(["2020-01-01"]), pd.period_range("2020", periods=2)],
+        "make",
+        [
+            lambda pd: pd.to_timedelta(["1h", "2h"]),
+            lambda pd: pd.to_datetime(["2020-01-01"]),
+            lambda pd: pd.period_range("2020", periods=2),
+        ],
     )
-    def test_dates_and_durations_are_rejected(self, values):
+    def test_dates_and_durations_are_rejected(self, make):
+        pd = pytest.importorskip("pandas")
         with pytest.raises(TypeError, match="numeric"):
-            Quantity(pd.Series(values), "h")
+            Quantity(pd.Series(make(pd)), "h")
 
     def test_date_column_in_dataframe_is_rejected(self):
+        pd = pytest.importorskip("pandas")
         frame = pd.DataFrame({"a": [1.0], "when": pd.to_datetime(["2020-01-01"])})
         with pytest.raises(TypeError, match="numeric"):
             Quantity(frame, "MWh")
 
     def test_numeric_frames_and_nullable_series(self):
+        pd = pytest.importorskip("pandas")
         assert Quantity(pd.DataFrame({"a": [1, 2], "b": [1.5, 2.5]}), "MWh").shape == (2, 2)
         nullable = Quantity(pd.Series([1, None], dtype="Int64"), "MWh")
         assert nullable.value[0] == 1 and np.isnan(nullable.value[1])
@@ -308,3 +314,111 @@ class TestLoading:
 def test_pandas_tools_is_a_regular_submodule():
     assert "pandas_tools" in energyunits.__all__
     assert energyunits.pandas_tools.convert_units is not None
+
+
+class TestOperandOrder:
+    """A substance on one operand is used for both, whichever side it is on."""
+
+    COAL = Quantity(1, "t", "coal")
+    ENERGY = Quantity(Quantity(1, "t", "coal").to("MWh").value, "MWh")  # the same amount, no substance
+
+    def test_addition_and_subtraction(self):
+        assert (self.ENERGY + self.COAL).to("t").value == pytest.approx(2.0)
+        total = self.COAL + self.ENERGY
+        assert (total.unit, total.substance) == ("t", "coal")
+        assert total.value == pytest.approx(2.0)
+        assert (self.COAL - self.ENERGY).value == pytest.approx(0.0, abs=1e-12)
+
+    def test_comparisons(self):
+        assert self.ENERGY == self.COAL
+        assert self.COAL == self.ENERGY
+        assert not self.COAL != self.ENERGY
+        assert self.COAL < Quantity(8, "MWh")
+        assert Quantity(8, "MWh") > self.COAL
+        assert self.COAL >= self.ENERGY
+
+    def test_energy_without_basis_is_on_the_basis_of_the_fuel(self):
+        coal_hhv = Quantity(1, "t", "coal", basis="HHV")
+        energy = Quantity(coal_hhv.to("MWh").value, "MWh")
+        assert (energy + coal_hhv).value == pytest.approx(2 * energy.value)
+        total = coal_hhv + energy
+        assert total.value == pytest.approx(2.0)
+        assert total.basis == "HHV"
+
+    def test_labelled_energy_keeps_its_basis(self):
+        hhv_energy = Quantity(Quantity(1, "t", "coal", basis="HHV").to("MWh").value, "MWh", basis="HHV")
+        assert (self.COAL + hhv_energy).value == pytest.approx(2.0)
+
+    def test_fuel_prices(self):
+        per_tonne = Quantity(50, "USD/t", "coal")
+        per_energy = Quantity(per_tonne.to("USD/MWh").value, "USD/MWh")
+        assert (per_tonne + per_energy).value == pytest.approx(100.0)
+        assert per_tonne == per_energy and per_energy == per_tonne
+
+    def test_other_incompatible_units_still_fail(self):
+        with pytest.raises(energyunits.IncompatibleUnitsError):
+            self.COAL + Quantity(1, "USD")
+        with pytest.raises(energyunits.IncompatibleUnitsError):
+            Quantity(1, "t") + Quantity(1, "MWh")
+        assert self.COAL != Quantity(1, "USD")
+        assert Quantity(1, "USD") != self.COAL
+
+
+class TestConversionToNumpy:
+    """``np.asarray(quantity)`` gives the values (not an object array of quantities) and warns."""
+
+    def test_values_with_warning(self):
+        quantity = Quantity([1.0, 2.0, 3.0], "MWh")
+        with pytest.warns(EnergyUnitsWarning, match="'MWh'.*dropped"):
+            array = np.asarray(quantity)
+        assert array.dtype == float
+        assert array.tolist() == [1.0, 2.0, 3.0]
+
+    def test_numpy_functions_without_a_quantity_method(self):
+        quantity = Quantity([1.0, 2.0, 3.0], "MWh")
+        with pytest.warns(EnergyUnitsWarning):
+            assert np.cumsum(quantity).tolist() == [1.0, 3.0, 6.0]
+        with pytest.warns(EnergyUnitsWarning):
+            assert np.concatenate([quantity, quantity]).dtype == float
+
+    def test_dtype_and_copy(self):
+        quantity = Quantity([1.0, 2.0], "MWh")
+        with pytest.warns(EnergyUnitsWarning):
+            assert np.asarray(quantity, dtype=np.float32).dtype == np.float32
+        with pytest.warns(EnergyUnitsWarning):
+            copied = np.array(quantity)
+        copied[0] = 99.0
+        assert quantity.value[0] == 1.0
+
+    def test_dimensionless_quantities_do_not_warn(self):
+        share = Quantity([40.0, 20.0], "MWh") / Quantity(360, "GJ")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            assert np.asarray(share) == pytest.approx([0.4, 0.2])
+
+    def test_arithmetic_with_arrays_still_returns_quantities(self):
+        quantity = Quantity([1.0, 2.0], "MWh")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            assert isinstance(np.array([2.0, 3.0]) * quantity, Quantity)
+            assert isinstance(np.float64(2.0) * quantity, Quantity)
+            assert isinstance(np.sum(quantity), Quantity)
+
+    def test_pandas_series_and_columns_get_numbers(self):
+        pd = pytest.importorskip("pandas")
+        quantity = Quantity([1.0, 2.0], "MWh")
+        with pytest.warns(EnergyUnitsWarning):
+            assert pd.Series(quantity).dtype == float
+        frame = pd.DataFrame({"a": [0.0, 0.0]})
+        with pytest.warns(EnergyUnitsWarning):
+            frame["b"] = quantity
+        assert frame["b"].dtype == float
+
+    def test_quantities_are_not_accepted_as_values(self):
+        scalar, series = Quantity(2.0, "GJ"), Quantity([1.0, 2.0], "GJ")
+        for values in ([scalar, scalar], (series, series)):
+            with pytest.raises(TypeError, match="quantities as values"):
+                Quantity(values, "MWh")
+
+    def test_lists_of_quantities_are_added_with_sum(self):
+        assert sum([Quantity(1, "MWh"), Quantity(3.6, "GJ")]) == Quantity(2, "MWh")

@@ -297,6 +297,11 @@ print(np.array([0.5, 1.0]) * Quantity(100, "MW"))          # [50.00, 100.00] MW
 print(hourly_power[0])                      # 400.00 MW
 ```
 
+Other libraries get plain numbers: use `quantity.value`, or `quantity.to("GWh").value`
+to state the unit. `np.asarray(quantity)`, `pd.Series(quantity)` and plotting functions
+also work; they drop the unit and therefore emit an `EnergyUnitsWarning`. Add up a list
+of quantities with the built-in `sum()`.
+
 The optional `energyunits.pandas_tools` module stores units in `DataFrame.attrs`:
 
 ```python

@@ -42,6 +42,9 @@ def _as_array(value) -> np.ndarray:
         raise TypeError("Cannot use a Quantity as value; use quantity.to(...) or quantity.value instead")
     if value is None:
         raise TypeError("Quantity value must be numeric, got None")
+    if isinstance(value, (list, tuple)) and value and isinstance(value[0], Quantity):
+        # NumPy would convert them with ``Quantity.__array__`` and drop their units.
+        raise TypeError("Cannot use quantities as values; convert them to one unit and use their values")
     if hasattr(value, "to_numpy") and not isinstance(value, np.ndarray):
         # A Series or Index has one dtype, a DataFrame one per column.
         dtypes = [value.dtype] if hasattr(value, "dtype") else list(getattr(value, "dtypes", [None]))
@@ -476,6 +479,28 @@ class Quantity:
         # Through the regular conversion, so that currencies use the rates of the reference year.
         return float(self._convert_unit("").value)
 
+    def __array__(self, dtype=None, copy=None) -> np.ndarray:
+        """Values as a NumPy array, for ``np.asarray``, pandas and plotting libraries.
+
+        The unit is lost, so a warning is emitted unless the quantity is
+        dimensionless. Use ``quantity.value`` or ``quantity.to(unit).value`` to
+        state the unit and to avoid the warning.
+        """
+        if registry.dimension_vector(self.unit) == ():
+            value = self._convert_unit("").value
+        else:
+            warn(
+                f"The unit '{self.unit}' is dropped when a Quantity is converted to a NumPy array. "
+                f"Use quantity.value or quantity.to(unit).value instead."
+            )
+            value = self.value
+        converted = value if dtype is None else value.astype(dtype, copy=False)
+        if copy is False and converted is not self.value:
+            raise ValueError("Unable to avoid a copy while creating an array from this Quantity")
+        if copy and converted is self.value:
+            converted = converted.copy()
+        return converted
+
     def __getitem__(self, key) -> "Quantity":
         return self._with_value(self.value[key])
 
@@ -561,8 +586,20 @@ class Quantity:
         """``other`` converted to this quantity's unit, heating value basis and reference year.
 
         A mass or volume of fuel is converted to an energy unit at this quantity's
-        basis, so ``HHV energy + m3`` adds HHV energy.
+        basis, so ``HHV energy + m3`` adds HHV energy. If only this quantity has a
+        substance, it is also used to convert ``other``.
         """
+        if (
+            other.substance is None
+            and self.substance is not None
+            and not registry.is_compatible(other.unit, self.unit)
+        ):
+            # The conversion needs a substance and only this quantity has one: the other
+            # operand is an amount of the same fuel (``t coal + MWh``, as ``MWh + t coal``).
+            # Energy without a basis is on the basis of the fuel.
+            other = self._make(
+                other.value, other.unit, self.substance, other.basis or self.basis, other.reference_year
+            )
         target_basis = self._basis_target(other)
         target_year = self._year_target(other)
         if target_basis is None and target_year is None and other.unit == self.unit:
