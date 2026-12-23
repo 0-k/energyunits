@@ -34,7 +34,8 @@ protection rule (required reviewer) to `pypi`.
 1. **Bump the version** in `energyunits/__init__.py` (`__version__ = "X.Y.Z"`).
    It is the single source of truth; `pyproject.toml` reads it.
 2. **Update `CHANGELOG.md`**: add a `## [X.Y.Z] - YYYY-MM-DD` section and the link at
-   the bottom.
+   the bottom. If the section already exists as `Unreleased`, replace that with the
+   release date.
 3. **Check locally**:
    ```bash
    pip install -e ".[dev]"
